@@ -14,6 +14,8 @@ import {
 import { DELIVERED_INVOICE_WHERE, isDelivered } from "@/lib/invoice-delivery";
 import { recordInvoiceDownload } from "@/lib/invoice-download";
 import { preflightBlockMessage } from "@/lib/invoice-preflight";
+import { splitPdfFileName, splitPosition } from "@/lib/invoice-split";
+import { ensureSplitPdf } from "@/lib/invoice-split-service";
 import { pruneStaleInvoiceIfUnbillable } from "@/lib/invoice-stale";
 import { getSubscriptionInvoiceLines } from "@/lib/subscription-billing";
 import {
@@ -164,9 +166,26 @@ export async function POST(req: NextRequest) {
     for (const [studentId, studentName] of Array.from(students.entries()).sort((a, b) =>
       a[1].localeCompare(b[1], "de-CH")
     )) {
-      const existing = await prisma.invoice.findUnique({
-        where: { studentId_month_year: { studentId, month, year } },
+      const parts = await prisma.invoice.findMany({
+        where: { studentId, month, year, splitPart: { gt: 0 }, voidedAt: null },
+        orderBy: { splitPart: "asc" },
+        select: { id: true, splitPart: true },
       });
+      if (parts.length > 0) {
+        for (const part of parts) {
+          const name = splitPdfFileName(studentName, splitPosition(part.splitPart));
+          zip.file(`${prefix}-${name}`, await ensureSplitPdf(part.id));
+          added += 1;
+          zuFrieren.push(part.id);
+        }
+        continue;
+      }
+
+      const existing = await prisma.invoice.findUnique({
+        where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
+      });
+      // Durch eine Aufteilung ersetzt und diese wieder vollstaendig storniert: nichts neu bauen.
+      if (existing?.replacedBySplitId) continue;
       // Ausgelieferte Rechnungen kommen in ihrer aktuellen Revision in den Export;
       // fuer noch nicht angelegte Entwuerfe gilt Revision 1.
       const storagePath = invoiceStoragePath(year, month, studentId, existing?.revision ?? 1);

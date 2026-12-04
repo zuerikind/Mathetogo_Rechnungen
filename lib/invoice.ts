@@ -96,7 +96,7 @@ export async function getInvoicePayload(
       orderBy: { name: "asc" },
     }),
     prisma.invoice.findUnique({
-      where: { studentId_month_year: { studentId, month, year } },
+      where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
       select: { invoiceNumber: true },
     }),
     getTutorProfile(),
@@ -251,7 +251,7 @@ export async function getInvoicePayload(
  * (per $extends erweiterten) Client abgeleitet — `Prisma.TransactionClient` passt
  * dazu nicht, weil die Erweiterung in lib/prisma.ts den Typ verändert.
  */
-type InvoiceTx = Omit<
+export type InvoiceTx = Omit<
   typeof prisma,
   "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends"
 >;
@@ -288,6 +288,14 @@ export async function allocateInvoiceNumber(tx: InvoiceTx, year: number): Promis
 }
 
 /**
+ * Eine Sperre je (Schueler, Monat) fuer alles, was Forderungen oder Zahlungen
+ * dieses Monats aendert. Faellt mit der Transaktion weg.
+ */
+export async function lockInvoiceMonth(tx: InvoiceTx, studentId: string, year: number, month: number): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`invoice:${studentId}:${year}:${month}`}))`;
+}
+
+/**
  * Legt die Rechnungszeile an (oder aktualisiert sie) und stellt sicher, dass sie
  * eine endgültige Nummer trägt — beides in einer Transaktion.
  *
@@ -315,10 +323,15 @@ export async function reserveInvoiceRow(params: {
     // Zaehler serialisiert nur die Vergabe, nicht das Lesen davor. Diese Sperre
     // macht Lesen und Schreiben pro (Schueler, Monat) atomar; sie faellt mit der
     // Transaktion automatisch weg.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`invoice:${studentId}:${year}:${month}`}))`;
+    await lockInvoiceMonth(tx, studentId, year, month);
+
+    const activeSplit = await tx.invoice.count({
+      where: { studentId, month, year, splitPart: { gt: 0 }, voidedAt: null },
+    });
+    if (activeSplit > 0) throw new Error("Dieser Monat ist bereits auf zwei Rechnungen aufgeteilt.");
 
     const existing = await tx.invoice.findUnique({
-      where: { studentId_month_year: { studentId, month, year } },
+      where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
       select: { invoiceNumber: true },
     });
     const existingNumber = existing?.invoiceNumber?.trim();
@@ -332,7 +345,7 @@ export async function reserveInvoiceRow(params: {
     // alte, und Betrag/Positionen muessen zu genau diesem Dokument passen.
     // Geschrieben werden sie erst nach dem Upload, zusammen mit pdfPath.
     const row = await tx.invoice.upsert({
-      where: { studentId_month_year: { studentId, month, year } },
+      where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
       update: { invoiceNumber },
       create: {
         studentId,
@@ -390,8 +403,10 @@ export async function commitInvoiceContent(params: {
     generatedAt: now,
   });
 
-  await prisma.invoice.update({
-    where: { id: invoiceId },
+  // splitPart 0: wurde der Entwurf inzwischen in eine Teilrechnung umgewandelt,
+  // darf der volle Betrag ihn nicht mehr ueberschreiben.
+  const written = await prisma.invoice.updateMany({
+    where: { id: invoiceId, splitPart: 0 },
     data: {
       totalCHF: payload.totalCHF,
       sessionIds: JSON.stringify(payload.sessions.map((s) => s.id)),
@@ -399,6 +414,7 @@ export async function commitInvoiceContent(params: {
       generatedPayloadJson: generated as unknown as Prisma.InputJsonValue,
     },
   });
+  if (written.count === 0) throw new Error("Der Entwurf wurde inzwischen aufgeteilt — bitte neu laden.");
 }
 
 /**

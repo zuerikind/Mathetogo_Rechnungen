@@ -47,11 +47,11 @@ async function billingTargetId(studentId: string): Promise<string> {
 
 async function isMonthDelivered(studentId: string, year: number, month: number): Promise<boolean> {
   const targetId = await billingTargetId(studentId);
-  const invoice = await prisma.invoice.findUnique({
-    where: { studentId_month_year: { studentId: targetId, month, year } },
-    select: { sentAt: true, paidAt: true, firstDownloadedAt: true },
+  const invoices = await prisma.invoice.findMany({
+    where: { studentId: targetId, month, year },
+    select: { sentAt: true, paidAt: true, firstDownloadedAt: true, issuedAt: true },
   });
-  return invoice ? isDelivered(invoice) : false;
+  return invoices.some(isDelivered);
 }
 
 export async function listPendingDeletions(opts?: {
@@ -131,8 +131,9 @@ export async function confirmPendingDeletions(
   for (const s of sessions) {
     const delivered = await isMonthDelivered(s.studentId, s.year, s.month);
     const targetId = await billingTargetId(s.studentId);
-    const invoice = await prisma.invoice.findUnique({
-      where: { studentId_month_year: { studentId: targetId, month: s.month, year: s.year } },
+    const invoice = await prisma.invoice.findFirst({
+      where: { studentId: targetId, month: s.month, year: s.year },
+      orderBy: { splitPart: "desc" },
       select: { id: true, invoiceNumber: true },
     });
     const auditId = invoice?.id ?? monthKey(s.studentId, s.year, s.month);
@@ -212,8 +213,9 @@ export async function rejectPendingDeletions(
   const now = new Date();
   for (const s of sessions) {
     const targetId = await billingTargetId(s.studentId);
-    const invoice = await prisma.invoice.findUnique({
-      where: { studentId_month_year: { studentId: targetId, month: s.month, year: s.year } },
+    const invoice = await prisma.invoice.findFirst({
+      where: { studentId: targetId, month: s.month, year: s.year },
+      orderBy: { splitPart: "desc" },
       select: { id: true },
     });
     await prisma.$transaction([

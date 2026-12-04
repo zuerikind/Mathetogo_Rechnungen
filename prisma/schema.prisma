@@ -152,13 +152,66 @@ model Invoice {
   /// ein eigenes Feld: "offen" wird an vier Stellen als sentAt && !paidAt
   /// berechnet, und ein Storno nur im Audit-Log wäre dort nicht sichtbar.
   voidedAt      DateTime?
+  /// 0 = normale Rechnung (hoechstens eine je Schueler und Monat). Aufgeteilte
+  /// Rechnungen zaehlen paarweise hoch: 1+2, nach einer Korrektur 3+4 usw.
+  splitPart     Int       @default(0)
+  /// Gemeinsame Abrechnung zweier Teilrechnungen.
+  splitId       String?
+  split         InvoiceSplit? @relation(fields: [splitId], references: [id])
+  /// Storniert und durch diese Abrechnung (zwei neue Rechnungen) ersetzt.
+  replacedBySplitId String?
+  /// Rechnungsempfaenger samt Adresse, Stand der Ausstellung (lib/invoice-split SplitRecipient).
+  recipientJson Json?
+  /// Ausdruecklich ausgestellt (Teilrechnungen): ab hier unveraenderlich, auch ohne Versand oder Download.
+  issuedAt      DateTime?
+  payments      InvoicePayment[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  @@unique([studentId, month, year])
+  @@unique([studentId, month, year, splitPart])
   @@index([year, month, createdAt])
   @@index([studentId, year, month])
   @@index([needsReview])
+  @@index([splitId])
+}
+
+/// Eine Monatsabrechnung, die auf zwei Rechnungen verteilt wurde. Ursprungsbetrag
+/// und Positionen stehen nur hier; die zwei Invoice-Zeilen tragen die Anteile.
+/// Zaehlt selbst in keiner Summe.
+model InvoiceSplit {
+  id           String    @id @default(cuid())
+  studentId    String
+  year         Int
+  month        Int
+  totalCHF     Decimal   @db.Decimal(10, 2)
+  /// Eingefrorener Inhalt beider PDFs (lib/invoice-split SplitDocument).
+  documentJson Json
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  invoices     Invoice[]
+
+  @@index([studentId, year, month])
+}
+
+/// Zahlungseingang auf eine einzelne Rechnung, auch Teilzahlung. Wird nie
+/// geloescht: eine Korrektur ist ein Storno mit Wirkungsdatum.
+model InvoicePayment {
+  id            String    @id
+  invoiceId     String
+  invoice       Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  paidOn        DateTime  @db.Date
+  amountCHF     Decimal   @db.Decimal(10, 2)
+  /// bank | twint
+  method        String
+  note          String?
+  createdBy     String
+  createdAt     DateTime  @default(now())
+  /// Ab diesem Tag gilt die Zahlung nicht mehr.
+  reversedOn    DateTime? @db.Date
+  reversedAt    DateTime?
+  reverseReason String?
+
+  @@index([invoiceId])
 }
 
 /// Rechnungsnummern-Zähler pro Jahr. Die Vergabe läuft über ein einziges

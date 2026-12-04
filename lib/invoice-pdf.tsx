@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePDF } from "@/components/InvoicePDF";
+import { SplitInvoicePDF } from "@/components/SplitInvoicePDF";
 import { InvoicePayload } from "@/lib/invoice";
+import type { SplitDocument, SplitRecipient } from "@/lib/invoice-split";
 
 function sniffImageMime(buf: Buffer): string | undefined {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
@@ -229,20 +231,34 @@ async function fetchRasterImage(url: string): Promise<RasterImage | undefined> {
   }
 }
 
-export async function buildInvoicePdf(payload: InvoicePayload): Promise<Buffer> {
-  // Try filesystem first (local dev), then fall back to HTTP (Vercel: public/ is
-  // a static asset root, not guaranteed on the function's filesystem).
-  const baseUrl = process.env.NEXTAUTH_URL?.replace(/\/$/, "") ?? "";
+// Try filesystem first (local dev), then fall back to HTTP (Vercel: public/ is
+// a static asset root, not guaranteed on the function's filesystem).
+const publicBaseUrl = () => process.env.NEXTAUTH_URL?.replace(/\/$/, "") ?? "";
 
-  let logoSrc = (await getFirstAvailableRasterImage([
+async function loadLogo(): Promise<string | undefined> {
+  const baseUrl = publicBaseUrl();
+  const local = (await getFirstAvailableRasterImage([
     "public/mathetogo-logo-clean.png",
     "public/mathetogo-logo.png",
   ]))?.dataUrl;
-  if (!logoSrc && baseUrl) {
-    logoSrc =
-      (await fetchRasterImage(`${baseUrl}/mathetogo-logo-clean.png`))?.dataUrl ??
-      (await fetchRasterImage(`${baseUrl}/mathetogo-logo.png`))?.dataUrl;
-  }
+  if (local || !baseUrl) return local;
+  return (
+    (await fetchRasterImage(`${baseUrl}/mathetogo-logo-clean.png`))?.dataUrl ??
+    (await fetchRasterImage(`${baseUrl}/mathetogo-logo.png`))?.dataUrl
+  );
+}
+
+export async function buildSplitInvoicePdf(input: {
+  doc: SplitDocument;
+  position: 1 | 2;
+  invoiceNumber: string;
+  recipient: SplitRecipient;
+}): Promise<Buffer> {
+  return Buffer.from(await renderToBuffer(<SplitInvoicePDF {...input} logoSrc={await loadLogo()} />));
+}
+
+export async function buildInvoicePdf(payload: InvoicePayload): Promise<Buffer> {
+  const logoSrc = await loadLogo();
 
   // Beide Endungen, weil das Format ohnehin aus dem Inhalt gelesen wird
   // (sniffImageMime) und nicht aus dem Namen: der bisherige Zahlteil war ein

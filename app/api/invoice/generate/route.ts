@@ -27,8 +27,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (await prisma.invoice.count({ where: { studentId, month, year, splitPart: { gt: 0 }, voidedAt: null } })) {
+      return NextResponse.json(
+        { error: "Dieser Monat ist auf zwei Rechnungen aufgeteilt — eine zusätzliche Gesamtrechnung gibt es nicht." },
+        { status: 409 }
+      );
+    }
+
     const existing = await prisma.invoice.findUnique({
-      where: { studentId_month_year: { studentId, month, year } },
+      where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
     });
 
     // Ausgeliefert = unveraenderlich. Es gibt bewusst KEIN force mehr: der frueher

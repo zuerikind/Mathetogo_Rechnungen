@@ -8,6 +8,8 @@ import {
   parseInvoiceSessionIds,
 } from "@/lib/invoice";
 import { recordInvoiceDownload } from "@/lib/invoice-download";
+import { splitPdfFileName, splitPosition } from "@/lib/invoice-split";
+import { ensureSplitPdf } from "@/lib/invoice-split-service";
 import { preflightBlockMessage } from "@/lib/invoice-preflight";
 import { INVOICE_BUCKET, invoiceStoragePath, supabase } from "@/lib/supabase";
 
@@ -36,6 +38,7 @@ async function loadInvoicePdf(invoiceId: string, revisionParam: string | null): 
       month: true,
       pdfPath: true,
       revision: true,
+      splitPart: true,
       student: { select: { name: true } },
     },
   });
@@ -46,6 +49,22 @@ async function loadInvoicePdf(invoiceId: string, revisionParam: string | null): 
       response: NextResponse.json({ error: "Rechnung nicht gefunden." }, { status: 404 }),
     };
   }
+  // Teilrechnung: fehlt das PDF (fehlgeschlagener Upload), entsteht es hier aus
+  // dem eingefrorenen Inhalt neu — gleiche Rechnung, gleiche Nummer.
+  if (invoice.splitPart > 0) {
+    try {
+      const pdfBuffer = await ensureSplitPdf(invoice.id);
+      const fileName = splitPdfFileName(invoice.student.name, splitPosition(invoice.splitPart));
+      return { ok: true, invoiceId: invoice.id, pdfBuffer, fileName };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "unbekannter Fehler";
+      return {
+        ok: false,
+        response: NextResponse.json({ error: `PDF nicht verfügbar: ${message}. Bitte erneut versuchen.` }, { status: 500 }),
+      };
+    }
+  }
+
   if (!invoice.pdfPath) {
     return {
       ok: false,
@@ -133,9 +152,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // ein zugestelltes Dokument verhindern.
   const row = await prisma.invoice.findUnique({
     where: { id: loaded.invoiceId },
-    select: { firstDownloadedAt: true, sessionIds: true, month: true, year: true },
+    select: { firstDownloadedAt: true, issuedAt: true, sessionIds: true, month: true, year: true },
   });
-  if (row && !row.firstDownloadedAt) {
+  if (row && !row.firstDownloadedAt && !row.issuedAt) {
     const blocking = await calendarPreflight(parseInvoiceSessionIds(row.sessionIds));
     if (blocking.length > 0) {
       return NextResponse.json(

@@ -37,6 +37,9 @@ try {
         paidAt: true,
         firstDownloadedAt: true,
         voidedAt: true,
+        issuedAt: true,
+        splitPart: true,
+        payments: { where: { reversedOn: null }, select: { id: true } },
         invoiceNumber: true,
         sessionIds: true,
         month: true,
@@ -54,6 +57,15 @@ try {
     if (invoice.voidedAt) {
       return NextResponse.json(
         { error: `Rechnung ${invoice.invoiceNumber} ist storniert — der Status kann nicht mehr geändert werden.` },
+        { status: 409 }
+      );
+    }
+
+    // Wo Zahlungen erfasst werden, folgt "bezahlt" allein aus ihnen.
+    const hasPayments = invoice.payments.length > 0;
+    if ((status === "paid" || status === "unpaid") && (hasPayments || invoice.splitPart > 0)) {
+      return NextResponse.json(
+        { error: `Rechnung ${invoice.invoiceNumber}: bitte über «Zahlungen» erfassen oder stornieren.` },
         { status: 409 }
       );
     }
@@ -122,7 +134,10 @@ try {
 
     const updated = await prisma.invoice.update({
       where: { id: invoiceId },
-      data: status === "sent" ? { sentAt: now, paidAt: null } : { sentAt: invoice.sentAt ?? now, paidAt: now },
+      data:
+        status === "sent"
+          ? { sentAt: now, ...(hasPayments ? {} : { paidAt: null }) }
+          : { sentAt: invoice.sentAt ?? now, paidAt: now },
       select: { id: true, sentAt: true, paidAt: true },
     });
 

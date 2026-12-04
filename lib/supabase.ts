@@ -7,4 +7,4 @@ export const supabase = createClient(
 
 // Pfadlogik liegt in lib/invoice-storage-path.ts (client-frei, testbar) und wird
 // hier weitergereicht, damit die bestehenden Importe unveraendert bleiben.
-export { INVOICE_BUCKET, invoiceStoragePath, invoicePublicUrl } from "@/lib/invoice-storage-path";
+export { INVOICE_BUCKET, invoiceStoragePath, invoicePublicUrl, splitStoragePath } from "@/lib/invoice-storage-path";

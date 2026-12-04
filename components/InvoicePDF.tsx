@@ -27,12 +27,13 @@ type InvoicePDFProps = {
 
 /** Akzent / Raster: neutrales Schweizer Grau-Blau (kein kräftiges UI-Blau). */
 const ACCENT = "#c3c6ca";
+// `styles` ist exportiert, damit die Teilrechnung (SplitInvoicePDF) gleich aussieht.
 const BORDER = "#aeb2b8";
 const TEXT_MUTED = "#4a4d52";
 const TABLE_HEADER_BG = "#f0f1f3";
 const TABLE_ALT = "#f7f8f9";
 
-const styles = StyleSheet.create({
+export const styles = StyleSheet.create({
   page: {
     fontFamily: "Helvetica",
     fontSize: 10.5,

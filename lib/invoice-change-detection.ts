@@ -8,6 +8,7 @@ import {
   type InvoiceDiff,
 } from "@/lib/invoice-diff";
 import type { InvoiceSnapshotPayload } from "@/lib/invoice-snapshot-shape";
+import type { SplitDocument } from "@/lib/invoice-split";
 import { ACTIVE_SESSION_WHERE } from "@/lib/calendar-cancellation";
 
 /**
@@ -42,7 +43,7 @@ export async function detectInvoiceChangesInScope(opts: {
   const calendarDeletedSessionIds = opts.calendarDeletedSessionIds ?? new Set<string>();
 
   const invoices = await prisma.invoice.findMany({
-    where: { year, month, firstDownloadedAt: { not: null } },
+    where: { year, month, OR: [{ firstDownloadedAt: { not: null } }, { issuedAt: { not: null }, voidedAt: null }] },
     select: { id: true, studentId: true, year: true, month: true, invoiceNumber: true },
   });
 
@@ -74,7 +75,13 @@ async function detectChangesForInvoice(
   // Ohne Snapshot gibt es keinen ausgelieferten Stand, gegen den sich vergleichen liesse.
   if (!snapshot) return false;
 
-  const payload = snapshot.payloadJson as unknown as InvoiceSnapshotPayload;
+  // Teilrechnung: verglichen wird die ungeteilte Abrechnung, nicht der Anteil.
+  const split = await prisma.invoice.findUnique({
+    where: { id: invoice.id },
+    select: { split: { select: { documentJson: true } } },
+  });
+  const splitDoc = split?.split?.documentJson as unknown as SplitDocument | undefined;
+  const payload = splitDoc?.original ?? (snapshot.payloadJson as unknown as InvoiceSnapshotPayload);
   const snapshotSessions = (payload.sections ?? []).flatMap((section) => section.sessions ?? []);
   const snapshotSessionIds = payload.sessionIds ?? [];
 

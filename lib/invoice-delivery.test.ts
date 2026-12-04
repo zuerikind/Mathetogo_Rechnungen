@@ -8,7 +8,7 @@ import {
 } from "./invoice-delivery";
 
 const at = new Date("2026-08-02T08:57:20Z");
-const none = { sentAt: null, paidAt: null, firstDownloadedAt: null };
+const none = { sentAt: null, paidAt: null, firstDownloadedAt: null, issuedAt: null };
 
 describe("isDelivered", () => {
   it("is false only while nothing has gone out", () => {
@@ -16,7 +16,7 @@ describe("isDelivered", () => {
   });
 
   it("counts a download as delivered, not just sent or paid", () => {
-    expect(isDelivered({ ...none, firstDownloadedAt: at })).toBe(true);
+    expect(isDelivered({ ...none, firstDownloadedAt: at, issuedAt: null })).toBe(true);
     expect(isDelivered({ ...none, sentAt: at })).toBe(true);
     expect(isDelivered({ ...none, paidAt: at })).toBe(true);
   });
@@ -26,7 +26,7 @@ describe("isDelivered", () => {
     // Audit vier, weil `voidedAt` dazugekommen ist (storniert = ausgeliefert).
     // Der Vergleich laeuft gegen die Felder, die das Praedikat tatsaechlich liest,
     // nicht gegen `none`: `voidedAt` ist dort optional und darf fehlen duerfen.
-    const feldeDesPraedikats = ["sentAt", "paidAt", "firstDownloadedAt", "voidedAt"];
+    const feldeDesPraedikats = ["sentAt", "paidAt", "firstDownloadedAt", "issuedAt", "voidedAt"];
     expect(Object.keys(DELIVERED_INVOICE_WHERE.NOT).sort()).toEqual(feldeDesPraedikats.sort());
     // Und jedes einzelne Feld macht die Rechnung fuer sich genommen ausgeliefert:
     for (const feld of feldeDesPraedikats) {
@@ -54,8 +54,8 @@ describe("isPrunableDraft", () => {
   it("heruntergeladen wird nie entfernt", () => {
     // Ab dem ersten Download ist die Rechnung ausgeliefert und unveraenderlich —
     // der Snapshot verweist auf ihre Positionen.
-    expect(isPrunableDraft({ ...none, firstDownloadedAt: at })).toBe(false);
-    expect(isPrunableDraft({ ...none, firstDownloadedAt: at }, { includeSent: true })).toBe(false);
+    expect(isPrunableDraft({ ...none, firstDownloadedAt: at, issuedAt: null })).toBe(false);
+    expect(isPrunableDraft({ ...none, firstDownloadedAt: at, issuedAt: null }, { includeSent: true })).toBe(false);
   });
 
   it("gesendet nur mit ausdruecklichem includeSent", () => {
@@ -65,7 +65,7 @@ describe("isPrunableDraft", () => {
 
   it("gesendet UND heruntergeladen bleibt auch mit includeSent geschuetzt", () => {
     expect(
-      isPrunableDraft({ ...none, sentAt: at, firstDownloadedAt: at }, { includeSent: true })
+      isPrunableDraft({ ...none, sentAt: at, firstDownloadedAt: at, issuedAt: null }, { includeSent: true })
     ).toBe(false);
   });
 
@@ -75,7 +75,7 @@ describe("isPrunableDraft", () => {
     const faelle = [
       { ...none, sentAt: at },
       { ...none, paidAt: at },
-      { ...none, firstDownloadedAt: at },
+      { ...none, firstDownloadedAt: at, issuedAt: null },
     ];
     for (const f of faelle) {
       expect(isDelivered(f)).toBe(true);
@@ -104,16 +104,16 @@ describe("voidedAt in der Auslieferungs-Semantik", () => {
     expect(isPrunableDraft(voided, { includeSent: true })).toBe(false);
   });
 
-  it("der Prisma-Filter prueft dieselben vier Felder wie das Praedikat", () => {
+  it("der Prisma-Filter prueft dieselben fuenf Felder wie das Praedikat", () => {
     expect(Object.keys(DELIVERED_INVOICE_WHERE.NOT).sort()).toEqual(
-      ["firstDownloadedAt", "paidAt", "sentAt", "voidedAt"].sort()
+      ["firstDownloadedAt", "issuedAt", "paidAt", "sentAt", "voidedAt"].sort()
     );
   });
 
   it("fehlendes voidedAt bleibt kompatibel", () => {
     // Aufrufer, die die Spalte nicht selektieren, verhalten sich wie vorher.
-    expect(isDelivered({ sentAt: at, paidAt: null, firstDownloadedAt: null })).toBe(true);
-    expect(isDelivered({ sentAt: null, paidAt: null, firstDownloadedAt: null })).toBe(false);
+    expect(isDelivered({ sentAt: at, paidAt: null, firstDownloadedAt: null, issuedAt: null })).toBe(true);
+    expect(isDelivered({ sentAt: null, paidAt: null, firstDownloadedAt: null, issuedAt: null })).toBe(false);
   });
 });
 
@@ -130,7 +130,7 @@ describe("isBilledElsewhere — 'schon abgerechnet?' statt 'darf ich anfassen?'"
   it("nicht storniert und ausgeliefert = abgerechnet", () => {
     expect(isBilledElsewhere({ ...none, sentAt: at })).toBe(true);
     expect(isBilledElsewhere({ ...none, paidAt: at })).toBe(true);
-    expect(isBilledElsewhere({ ...none, firstDownloadedAt: at })).toBe(true);
+    expect(isBilledElsewhere({ ...none, firstDownloadedAt: at, issuedAt: null })).toBe(true);
   });
 
   it("reiner Entwurf rechnet nichts ab", () => {

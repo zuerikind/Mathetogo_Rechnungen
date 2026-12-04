@@ -14,6 +14,8 @@ export type AnalyticsInvoice = {
   year: number;
   month: number;
   totalCHF: number;
+  /** Erfasste Teilzahlungen. */
+  paidCHF?: number;
   invoiceNumber: string;
   sentAt: string | null;
   paidAt: string | null;
@@ -154,9 +156,10 @@ export function computeInvoiceAging(invoices: AnalyticsInvoice[], now: Date): In
     const daysOverdue = nowDay - invoiceDueDayNumber(inv.year, inv.month);
     const bucket: AgingBucketKey =
       daysOverdue < 0 ? "notDue" : daysOverdue <= 30 ? "d0_30" : daysOverdue <= 60 ? "d31_60" : "d60plus";
-    buckets[bucket].amountCHF += inv.totalCHF;
+    const openCHF = inv.totalCHF - (inv.paidCHF ?? 0);
+    buckets[bucket].amountCHF += openCHF;
     buckets[bucket].count += 1;
-    total += inv.totalCHF;
+    total += openCHF;
     rows.push({
       invoiceId: inv.id,
       invoiceNumber: inv.invoiceNumber,
@@ -164,7 +167,7 @@ export function computeInvoiceAging(invoices: AnalyticsInvoice[], now: Date): In
       year: inv.year,
       month: inv.month,
       periodLabel: getPeriodLabel(inv.month, inv.year),
-      totalCHF: inv.totalCHF,
+      totalCHF: openCHF,
       daysOverdue,
       bucket,
       reminderStage: inv.reminderStage,

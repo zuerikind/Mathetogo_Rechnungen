@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { buildInvoicePdf } from "@/lib/invoice-pdf";
-import { getInvoicePayload } from "@/lib/invoice";
+import { getInvoicePayload, lockInvoiceMonth, type InvoiceTx } from "@/lib/invoice";
 import { isDelivered } from "@/lib/invoice-delivery";
 import { shapeSnapshotFromGeneration } from "@/lib/invoice-snapshot-shape";
 import { INVOICE_BUCKET, invoiceStoragePath, invoicePublicUrl } from "@/lib/invoice-storage-path";
@@ -28,6 +28,8 @@ const SELECT = {
   sentAt: true,
   paidAt: true,
   firstDownloadedAt: true,
+  issuedAt: true,
+  splitPart: true,
   needsReview: true,
   createdAt: true,
 } as const;
@@ -56,6 +58,14 @@ export async function reissueInvoice(invoiceId: string, actor: string): Promise<
       409
     );
   }
+
+  if (invoice.splitPart > 0) {
+    throw new RevisionError(
+      "Teilrechnungen werden nicht einzeln neu ausgestellt: auf der Rechnungsseite mit Begründung neu aufteilen.",
+      409
+    );
+  }
+  await assertNoPayments(prisma, invoice.id);
 
   const payload = await getInvoicePayload(invoice.studentId, invoice.year, invoice.month);
   if (payload.totalCHF <= 0) {
@@ -170,11 +180,39 @@ export async function voidInvoice(
   actor: string,
   reason: string
 ): Promise<{ invoiceNumber: string; clearedPaidAt: Date | null }> {
-  const invoice = await prisma.invoice.findUnique({
+  const key = await prisma.invoice.findUnique({
+    where: { id: invoiceId },
+    select: { studentId: true, year: true, month: true },
+  });
+  if (!key) throw new RevisionError("Rechnung nicht gefunden.", 404);
+  return prisma.$transaction(async (tx) => {
+    await lockInvoiceMonth(tx, key.studentId, key.year, key.month);
+    return voidInTx(tx, invoiceId, actor, reason);
+  });
+}
+
+/** Erfasste Zahlungen sind echtes Geld: erst klaeren (Zahlung stornieren), dann korrigieren. */
+export async function assertNoPayments(tx: Pick<InvoiceTx, "invoicePayment">, invoiceId: string): Promise<void> {
+  if ((await tx.invoicePayment.count({ where: { invoiceId, reversedOn: null } })) > 0) {
+    throw new RevisionError(
+      "Auf diese Rechnung sind Zahlungen erfasst. Bitte zuerst den Zahlungseingang klären (Zahlungen → Stornieren).",
+      409
+    );
+  }
+}
+
+/** Der Storno selbst, innerhalb einer bestehenden Transaktion mit gehaltener Monatssperre. */
+export async function voidInTx(
+  tx: InvoiceTx,
+  invoiceId: string,
+  actor: string,
+  reason: string
+): Promise<{ invoiceNumber: string; clearedPaidAt: Date | null }> {
+  const invoice = await tx.invoice.findUnique({
     where: { id: invoiceId },
     select: {
       id: true, invoiceNumber: true, totalCHF: true, revision: true,
-      sentAt: true, paidAt: true, firstDownloadedAt: true, voidedAt: true,
+      sentAt: true, paidAt: true, firstDownloadedAt: true, voidedAt: true, issuedAt: true,
     },
   });
   if (!invoice) throw new RevisionError("Rechnung nicht gefunden.", 404);
@@ -191,14 +229,15 @@ export async function voidInvoice(
     );
   }
 
+  await assertNoPayments(tx, invoice.id);
+
   const now = new Date();
   const clearedPaidAt = invoice.paidAt;
-  await prisma.$transaction([
-    prisma.invoice.update({
+  await tx.invoice.update({
       where: { id: invoice.id },
       data: { voidedAt: now, paidAt: null, needsReview: false, reviewedAt: now },
-    }),
-    prisma.invoiceAuditLog.create({
+    });
+  await tx.invoiceAuditLog.create({
       data: {
         invoiceId: invoice.id,
         action: "voided",
@@ -222,8 +261,7 @@ export async function voidInvoice(
             ? ` Zahlungsvermerk vom ${clearedPaidAt.toISOString().slice(0, 10)} zurückgenommen — er war keine echte Zahlung.`
             : ""),
       },
-    }),
-  ]);
+    });
 
   return { invoiceNumber: invoice.invoiceNumber, clearedPaidAt };
 }

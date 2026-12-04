@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DashboardShell } from "@/components/DashboardShell";
+import { SplitPanel } from "@/components/SplitPanel";
 import { useGlobalIncomeSummary } from "@/hooks/useGlobalIncomeSummary";
 import { formatAmount, formatDate, formatDuration, getPeriodLabel } from "@/lib/invoice-format";
 import {
@@ -73,6 +74,8 @@ export function InvoicePreviewClient({ studentId, year, month }: Props) {
   const [template, setTemplate] = useState(defaultWhatsAppTemplate);
   const [copyState, setCopyState] = useState("");
   const [voidBusy, setVoidBusy] = useState(false);
+  /** Aufgeteilt: es gibt keine Gesamtrechnung mehr zum Herunterladen oder Senden. */
+  const [splitActive, setSplitActive] = useState(false);
 
   const storageKey = `wa-template-${studentId}`;
 
@@ -413,8 +416,10 @@ export function InvoicePreviewClient({ studentId, year, month }: Props) {
             </ul>
           </div>
 
+          <SplitPanel studentId={studentId} year={year} month={month} onActive={setSplitActive} />
+
           {/* Action buttons */}
-          <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+          <div className={splitActive ? "hidden" : "rounded-2xl border border-blue-100 bg-white p-4 shadow-sm"}>
             <p className="mb-3 text-[10px] font-semibold uppercase tracking-widest text-gray-400">Aktionen</p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -464,7 +469,7 @@ export function InvoicePreviewClient({ studentId, year, month }: Props) {
           </div>
 
           {/* WhatsApp section */}
-          <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+          <div className={splitActive ? "hidden" : "rounded-2xl border border-blue-100 bg-white p-4 shadow-sm"}>
             <div className="mb-3 flex items-center justify-between">
               <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">WhatsApp</p>
               <button
@@ -525,11 +530,15 @@ export function InvoicePreviewClient({ studentId, year, month }: Props) {
 
         {/* Right panel: PDF preview */}
         <div className="min-h-0 min-w-0 rounded-2xl border border-blue-100 bg-white p-2 shadow-sm">
-          <iframe
-            src={previewUrl}
-            className="h-[55vh] min-h-[20rem] w-full rounded-xl border border-gray-100 sm:h-[70vh] lg:h-[80vh]"
-            title="Rechnungsvorschau"
-          />
+          {splitActive ? (
+            <p className="p-6 text-sm text-gray-500">Dieser Monat ist aufgeteilt. Die beiden PDFs liegen links unter «Aufteilung».</p>
+          ) : (
+            <iframe
+              src={previewUrl}
+              className="h-[55vh] min-h-[20rem] w-full rounded-xl border border-gray-100 sm:h-[70vh] lg:h-[80vh]"
+              title="Rechnungsvorschau"
+            />
+          )}
         </div>
       </div>
     </DashboardShell>

@@ -293,6 +293,38 @@ export async function GET(req: NextRequest) {
     ).map((row) => [row.invoiceId, row._count._all])
   );
 
+  // Zahlungen und die gemeinsame Abrechnung je Zeile; die Abrechnung selbst ist keine Zeile.
+  const paidById = new Map(
+    (
+      await prisma.invoicePayment.groupBy({
+        by: ["invoiceId"],
+        where: { invoiceId: { in: invoicesUnfiltered.map((i) => i.id) }, reversedOn: null },
+        _sum: { amountCHF: true },
+      })
+    ).map((p) => [p.invoiceId, Number(p._sum.amountCHF ?? 0)])
+  );
+  const splitIds = invoicesUnfiltered.flatMap((i) => (i.splitId ? [i.splitId] : []));
+  const splits = await prisma.invoiceSplit.findMany({
+    where: { id: { in: splitIds } },
+    select: { id: true, totalCHF: true, invoices: { select: { id: true, totalCHF: true, paidAt: true, voidedAt: true, payments: { where: { reversedOn: null }, select: { amountCHF: true } } } } },
+  });
+  const cents = (v: number) => Math.round(v * 100);
+  const settlements = new Map(
+    splits.map((s) => {
+      const parts = s.invoices.filter((p) => !p.voidedAt);
+      const paid = (p: (typeof parts)[number]) =>
+        p.payments.length ? p.payments.reduce((a, x) => a + cents(x.amountCHF), 0) : p.paidAt ? cents(p.totalCHF) : 0;
+      return [
+        s.id,
+        {
+          totalCHF: s.totalCHF,
+          paidCHF: parts.reduce((a, p) => a + paid(p), 0) / 100,
+          openCHF: parts.reduce((a, p) => a + cents(p.totalCHF) - paid(p), 0) / 100,
+        },
+      ];
+    })
+  );
+
   const realRows = invoicesUnfiltered
     .map((invoice) => {
       const key = `${invoice.studentId}-${invoice.year}-${invoice.month}`;
@@ -305,18 +337,24 @@ export async function GET(req: NextRequest) {
       // nicht stillschweigend in den angezeigten Betrag übernommen.
       const locked = isDelivered(invoice);
       const totalCHF = locked ? invoice.totalCHF : liveTotal ?? invoice.totalCHF;
+      const settlement = invoice.splitId ? settlements.get(invoice.splitId) ?? null : null;
+      const billed = settlement?.totalCHF ?? invoice.totalCHF;
       const divergesFromLive =
-        locked && liveTotal !== null && Math.abs(liveTotal - invoice.totalCHF) > 0.005;
+        locked && !(invoice.splitId && invoice.voidedAt) && liveTotal !== null && Math.abs(liveTotal - billed) > 0.005;
       return {
         ...invoice,
         totalCHF,
+        generatedPayloadJson: undefined,
+        paidCHF: paidById.get(invoice.id) ?? (invoice.paidAt ? totalCHF : 0),
+        settlement,
+        recipientName: (invoice.recipientJson as { name?: string } | null)?.name ?? null,
         divergesFromLive,
         liveTotalCHF: liveTotal,
         acceptedChangeCount: acceptedCounts.get(invoice.id) ?? 0,
         isVirtual: false as const,
       };
     })
-    .filter((row) => row.totalCHF > 0 || row.sentAt || row.paidAt);
+    .filter((row) => row.totalCHF > 0 || row.sentAt || row.paidAt || row.splitId);
 
   const virtualRows = Array.from(virtualMap.values()).filter((row) => row.totalCHF > 0);
 

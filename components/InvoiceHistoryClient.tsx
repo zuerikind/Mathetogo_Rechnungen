@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { DashboardShell } from "@/components/DashboardShell";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { PaymentsDialog } from "@/components/PaymentsDialog";
 import { CalendarReviewPanel } from "@/components/CalendarReviewPanel";
 import { useGlobalIncomeSummary } from "@/hooks/useGlobalIncomeSummary";
 import { useMounted } from "@/hooks/use-mounted";
@@ -36,6 +37,11 @@ type InvoiceRow = {
   /** Abweichungen, die als "Original bleibt gültig" abgehakt wurden. */
   acceptedChangeCount?: number;
   student: { name: string };
+  paidCHF?: number;
+  splitId?: string | null;
+  recipientName?: string | null;
+  /** Gemeinsame Abrechnung zweier Teilrechnungen — nur Anzeige, zaehlt in keiner Summe. */
+  settlement?: { totalCHF: number; paidCHF: number; openCHF: number } | null;
 };
 
 /** Eine erkannte Abweichung, wie sie /api/invoices/[id]/changes liefert. */
@@ -167,6 +173,8 @@ export function InvoiceHistoryClient() {
   const [decisionBusy, setDecisionBusy] = useState(false);
   const [selectedYearYtd, setSelectedYearYtd] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [paymentsFor, setPaymentsFor] = useState<string | null>(null);
+  const [stichtag, setStichtag] = useState("");
 
   const loadInvoices = useCallback(async () => {
     if (!year) return;
@@ -236,6 +244,7 @@ export function InvoiceHistoryClient() {
   const earningsByYear = useMemo(() => {
     const map = new Map<number, { totalCHF: number; count: number }>();
     for (const r of rows) {
+      if (r.voidedAt) continue; // sonst zaehlte eine ersetzte Rechnung neben ihrem Ersatz
       const y = r.year;
       const cur = map.get(y) ?? { totalCHF: 0, count: 0 };
       cur.totalCHF += r.totalCHF;
@@ -547,6 +556,13 @@ export function InvoiceHistoryClient() {
             >
               {zipDownloading ? "ZIP wird erstellt..." : "Monat als ZIP"}
             </button>
+            <input type="date" aria-label="Stichtag Treuhänder-Export" value={stichtag} onChange={(e) => setStichtag(e.target.value)} className={selectClass} />
+            <a
+              href={`/api/invoices/export?stichtag=${stichtag || `${year}-12-31`}`}
+              className="w-full shrink-0 rounded-xl border border-gray-200 bg-white px-3 py-2 text-center text-sm font-medium text-gray-700 transition hover:border-[#4A7FC1] hover:text-[#4A7FC1] sm:w-auto"
+            >
+              Treuhänder-Export per {stichtag || `${year}-12-31`}
+            </a>
           </div>
         </div>
 
@@ -710,7 +726,10 @@ export function InvoiceHistoryClient() {
                       />
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-medium text-gray-800 sm:px-5">{getPeriodLabel(invoice.month, invoice.year)}</td>
-                    <td className="max-w-[10rem] truncate px-3 py-3 text-gray-700 sm:max-w-none sm:whitespace-normal sm:px-5" title={invoice.student.name}>{invoice.student.name}</td>
+                    <td className="max-w-[10rem] truncate px-3 py-3 text-gray-700 sm:max-w-none sm:whitespace-normal sm:px-5" title={invoice.student.name}>
+                      {invoice.student.name}
+                      {invoice.recipientName ? <span className="block text-xs text-gray-500">an {invoice.recipientName}</span> : null}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 text-gray-600 sm:px-5">{sessionCount}</td>
                     <td className="whitespace-nowrap px-3 py-3 font-semibold text-gray-800 sm:px-5">
                       {formatAmount(invoice.totalCHF)}
@@ -724,6 +743,16 @@ export function InvoiceHistoryClient() {
                           } — angezeigt wird der Betrag der verschickten Rechnung.`}
                         >
                           ⚠
+                        </span>
+                      ) : null}
+                      {!invoice.voidedAt && (invoice.settlement || ((invoice.paidCHF ?? 0) > 0 && !invoice.paidAt)) ? (
+                        <span className="block text-[11px] font-normal text-gray-500">
+                          bezahlt {formatAmount(invoice.paidCHF ?? 0)} · offen {formatAmount(invoice.totalCHF - (invoice.paidCHF ?? 0))}
+                        </span>
+                      ) : null}
+                      {invoice.settlement && !invoice.voidedAt ? (
+                        <span className="block text-[11px] font-normal text-[#2B5FA0]">
+                          Abrechnung {formatAmount(invoice.settlement.totalCHF)}: bezahlt {formatAmount(invoice.settlement.paidCHF)}, offen {formatAmount(invoice.settlement.openCHF)}
                         </span>
                       ) : null}
                     </td>
@@ -778,7 +807,7 @@ export function InvoiceHistoryClient() {
                         >
                           Vorschau
                         </Link>
-                        {invoice.pdfPath && !invoice.isVirtual ? (
+                        {(invoice.pdfPath || invoice.splitId) && !invoice.isVirtual ? (
                           <button
                             type="button"
                             // Button statt Link: der Download wird serverseitig als
@@ -814,9 +843,18 @@ export function InvoiceHistoryClient() {
                         >
                           Reminder
                         </button>
+                        {!invoice.isVirtual ? (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentsFor(invoice.id)}
+                            className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 transition hover:border-emerald-300 hover:text-emerald-700"
+                          >
+                            Zahlungen
+                          </button>
+                        ) : null}
                         <button
                           type="button"
-                          disabled={Boolean(invoice.isVirtual) || Boolean(invoice.paidAt) || Boolean(invoice.voidedAt) || isBusy}
+                          disabled={Boolean(invoice.isVirtual) || Boolean(invoice.paidAt) || Boolean(invoice.voidedAt) || Boolean(invoice.splitId) || isBusy}
                           onClick={() => void updateSingleStatus(invoice, "paid")}
                           className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 transition hover:border-emerald-300 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                         >
@@ -948,6 +986,10 @@ export function InvoiceHistoryClient() {
           </table>
         </div>
       </div>
+
+      {paymentsFor ? (
+        <PaymentsDialog invoiceId={paymentsFor} onClose={() => { setPaymentsFor(null); void loadInvoices(); }} />
+      ) : null}
 
       {/* Entscheid-Bestätigung: zeigt alt/neu im Klartext, BEVOR etwas passiert. */}
       {pendingDecision ? (

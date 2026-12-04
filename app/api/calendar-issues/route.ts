@@ -72,8 +72,9 @@ async function auditZiel(studentId: string, year: number, month: number) {
     select: { billedToId: true },
   });
   const targetId = billingTargetIdOf(studentId, student?.billedToId ?? null);
-  const invoice = await prisma.invoice.findUnique({
-    where: { studentId_month_year: { studentId: targetId, month, year } },
+  const invoice = await prisma.invoice.findFirst({
+    where: { studentId: targetId, month, year },
+    orderBy: { splitPart: "desc" },
     select: { id: true, invoiceNumber: true },
   });
   return {

@@ -15,6 +15,8 @@ export type InvoiceDeliveryState = {
   firstDownloadedAt: Date | null;
   /** Storniert. Optional, damit Aufrufer ohne diese Spalte weiter kompilieren. */
   voidedAt?: Date | null;
+  /** Ausdruecklich ausgestellt (Teilrechnung). Pflichtfeld: wer es nicht laedt, hielte sie fuer einen Entwurf. */
+  issuedAt: Date | null;
 };
 
 /**
@@ -28,16 +30,16 @@ export type InvoiceDeliveryState = {
  */
 export function isDelivered(invoice: InvoiceDeliveryState): boolean {
   return Boolean(
-    invoice.sentAt || invoice.paidAt || invoice.firstDownloadedAt || invoice.voidedAt
+    invoice.sentAt || invoice.paidAt || invoice.firstDownloadedAt || invoice.voidedAt || invoice.issuedAt
   );
 }
 
 /**
- * Prisma-Filter fuer "ausgeliefert": NOT(alle drei null) = mindestens eines gesetzt.
+ * Prisma-Filter fuer "ausgeliefert": NOT(alle null) = mindestens eines gesetzt.
  * Spiegelt isDelivered — die beiden gehoeren zusammen geaendert.
  */
 export const DELIVERED_INVOICE_WHERE = {
-  NOT: { sentAt: null, paidAt: null, firstDownloadedAt: null, voidedAt: null },
+  NOT: { sentAt: null, paidAt: null, firstDownloadedAt: null, voidedAt: null, issuedAt: null },
 } as const;
 
 /**
@@ -62,7 +64,7 @@ export const BILLED_ELSEWHERE_WHERE = {
 /** Spiegelt BILLED_ELSEWHERE_WHERE. */
 export function isBilledElsewhere(invoice: InvoiceDeliveryState): boolean {
   if (invoice.voidedAt) return false;
-  return Boolean(invoice.sentAt || invoice.paidAt || invoice.firstDownloadedAt);
+  return Boolean(invoice.sentAt || invoice.paidAt || invoice.firstDownloadedAt || invoice.issuedAt);
 }
 
 /**
@@ -84,7 +86,7 @@ export function isPrunableDraft(
   // dass die Rechnung existiert hat.
   if (invoice.voidedAt) return false;
   if (invoice.paidAt) return false;
-  if (invoice.firstDownloadedAt) return false;
+  if (invoice.firstDownloadedAt || invoice.issuedAt) return false;
   if (invoice.sentAt && !opts?.includeSent) return false;
   return true;
 }

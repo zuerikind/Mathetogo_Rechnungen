@@ -1,0 +1,198 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { downloadInvoicePdf } from "@/lib/download-invoice-pdf";
+import { formatAmount, formatDate } from "@/lib/invoice-format";
+import { recipientAddressLines, splitPdfFileName, toCHF, type SplitLine, type SplitRecipient } from "@/lib/invoice-split";
+
+type Part = {
+  id: string; invoiceNumber: string; totalCHF: number; paidCHF: number; position: 1 | 2 | null;
+  recipient: SplitRecipient | null; voidedAt: string | null; settlementTotalCHF: number | null;
+};
+type Preview = {
+  studentName: string; periodLabel: string; totalRappen: number; totals: [number, number]; lines: SplitLine[];
+  invoices: Part[]; knownRecipients: SplitRecipient[]; needsReason: boolean; blocked: string | null;
+};
+
+const empty: SplitRecipient = { name: "", street: "", houseNo: "", zip: "", town: "", country: "CH" };
+const fields: [keyof SplitRecipient, string, string][] = [
+  ["name", "Name", "col-span-4"], ["street", "Strasse", "col-span-3"], ["houseNo", "Nr.", "col-span-1"],
+  ["zip", "PLZ", "col-span-1"], ["town", "Ort", "col-span-2"], ["country", "Land", "col-span-1"],
+];
+const input = "w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-sm outline-none focus:border-[#4A7FC1]";
+const button = "rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:border-[#4A7FC1] hover:text-[#4A7FC1] disabled:opacity-40";
+const primary = "rounded-xl bg-[#4A7FC1] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
+
+export function SplitPanel({
+  studentId, year, month, onActive,
+}: { studentId: string; year: number; month: number; onActive: (active: boolean) => void }) {
+  const [data, setData] = useState<Preview | null>(null);
+  const [open, setOpen] = useState(false);
+  const [review, setReview] = useState(false);
+  const [recipients, setRecipients] = useState<[SplitRecipient, SplitRecipient]>([empty, empty]);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/invoice/split?studentId=${encodeURIComponent(studentId)}&year=${year}&month=${month}`);
+    const body = await res.json();
+    if (!res.ok) { setMessage(body.error ?? "Vorschau fehlgeschlagen."); return; }
+    setData(body as Preview);
+    onActive((body as Preview).invoices.some((i) => i.position && !i.voidedAt));
+  }, [studentId, year, month, onActive]);
+
+  useEffect(() => { setData(null); setOpen(false); setReview(false); setMessage(""); setReason(""); void load(); }, [load]);
+
+  if (!data) return message ? <p className="text-xs text-red-700">{message}</p> : null;
+  const parts = data.invoices.filter((i) => i.position && !i.voidedAt).sort((a, b) => a.position! - b.position!);
+  const replaced = data.invoices.filter((i) => i.voidedAt);
+
+  const setField = (index: 0 | 1, key: keyof SplitRecipient, value: string) =>
+    setRecipients((old) => {
+      const next: [SplitRecipient, SplitRecipient] = [old[0], old[1]];
+      next[index] = { ...next[index], [key]: value };
+      return next;
+    });
+
+  const complete = recipients.every((r) => r.name.trim() && r.street.trim() && r.zip.trim() && r.town.trim());
+
+  const startReview = async () => { setMessage(""); await load(); setReview(true); };
+
+  const issue = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/invoice/split", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId, year, month, recipients, reason, expectedTotalRappen: data.totalRappen }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setMessage(body.error ?? "Ausstellen fehlgeschlagen."); await load(); return; }
+      setOpen(false);
+      setReview(false);
+      setMessage(
+        body.pdfPending?.length
+          ? "Beide Rechnungen sind ausgestellt. Ein PDF fehlt noch — der Download erzeugt es."
+          : body.created ? "Beide Rechnungen ausgestellt. Es wurde nichts versendet." : "Diese Aufteilung bestand bereits."
+      );
+      await load();
+    } catch {
+      setMessage("Keine Antwort. Erneut auf «Ausstellen» klicken ist gefahrlos.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+      <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-gray-400">Aufteilung</p>
+
+      {parts.length > 0 && (
+        <div className="space-y-2 text-sm">
+          <p className="text-gray-600">Abrechnung {formatAmount(parts[0].settlementTotalCHF ?? 0)}, aufgeteilt auf zwei Rechnungen:</p>
+          {parts.map((p) => (
+            <div key={p.id} className="rounded-xl bg-gray-50 p-3">
+              <p className="font-semibold text-gray-900">{p.invoiceNumber} · {formatAmount(p.totalCHF)}</p>
+              <p className="text-xs text-gray-600">{p.recipient?.name} · bezahlt {formatAmount(p.paidCHF)} · offen {formatAmount(p.totalCHF - p.paidCHF)}</p>
+              <button
+                type="button"
+                className={`${button} mt-2`}
+                onClick={() => void downloadInvoicePdf(p.id).then((e) => setMessage(e ?? ""))}
+              >
+                Download {splitPdfFileName(data.studentName, p.position!)}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {replaced.length > 0 && (
+        <p className="mt-2 text-xs text-gray-500">Storniert: {replaced.map((r) => `${r.invoiceNumber} (${formatAmount(r.totalCHF)})`).join(", ")}</p>
+      )}
+
+      <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+        <input
+          type="checkbox"
+          checked={open}
+          onChange={(e) => {
+            setOpen(e.target.checked);
+            setReview(false);
+            if (e.target.checked && parts.length === 2) setRecipients([parts[0].recipient!, parts[1].recipient!]);
+          }}
+        />
+        {parts.length > 0 ? "Neu aufteilen (Korrektur)" : "Auf zwei Rechnungen aufteilen (50/50)"}
+      </label>
+
+      {open && data.blocked && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{data.blocked}</p>}
+
+      {open && !data.blocked && !review && (
+        <div className="mt-3 space-y-3">
+          {([0, 1] as const).map((i) => (
+            <fieldset key={i} className="space-y-1">
+              <legend className="text-xs font-semibold text-gray-700">Elternteil {i + 1}</legend>
+              {data.knownRecipients.length > 0 && (
+                <select
+                  className={input}
+                  value=""
+                  onChange={(e) => { const r = data.knownRecipients[Number(e.target.value)]; if (r) setRecipients((o) => (i === 0 ? [r, o[1]] : [o[0], r])); }}
+                >
+                  <option value="">Früheren Empfänger wählen …</option>
+                  {data.knownRecipients.map((r, n) => <option key={n} value={n}>{r.name}, {r.town}</option>)}
+                </select>
+              )}
+              <div className="grid grid-cols-4 gap-1">
+                {fields.map(([key, label, span]) => (
+                  <input key={key} aria-label={`Elternteil ${i + 1} ${label}`} placeholder={label} className={`${input} ${span}`}
+                    value={recipients[i][key]} onChange={(e) => setField(i, key, e.target.value)} />
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <button type="button" className={primary} disabled={!complete} onClick={() => void startReview()}>Vorschau</button>
+        </div>
+      )}
+
+      {open && !data.blocked && review && (
+        <div className="mt-3 space-y-2 rounded-xl border border-blue-100 p-3 text-sm">
+          <p className="text-gray-600">{data.studentName} · {data.periodLabel}</p>
+          <p className="font-semibold text-gray-900">Gesamtbetrag {formatAmount(toCHF(data.totalRappen))}</p>
+          {([0, 1] as const).map((i) => (
+            <div key={i} className="flex justify-between gap-3 border-t border-gray-100 pt-2">
+              <span>
+                <span className="font-medium">Elternteil {i + 1}: {recipients[i].name}</span>
+                <span className="block text-xs text-gray-500">{recipientAddressLines(recipients[i]).join(", ")}</span>
+              </span>
+              <span className="whitespace-nowrap font-semibold">{formatAmount(toCHF(data.totals[i]))}</span>
+            </div>
+          ))}
+          <p className="text-xs text-gray-500">
+            {data.totalRappen % 2 ? "Rundung: der zusätzliche Rappen geht an Elternteil 1." : "Rundung: geht ohne Rest auf."}
+          </p>
+          <details className="text-xs text-gray-600">
+            <summary>Positionen ({data.lines.length})</summary>
+            {data.lines.map((l, n) => (
+              <p key={n}>
+                {l.date ? formatDate(new Date(l.date)) : "—"} {l.text}: {formatAmount(toCHF(l.fullRappen))} →{" "}
+                {formatAmount(toCHF(l.shares[0]))} / {formatAmount(toCHF(l.shares[1]))}
+              </p>
+            ))}
+          </details>
+          {data.needsReason && (
+            <label className="block text-xs text-amber-900">
+              Es ist bereits eine Rechnung ausgestellt. Sie wird storniert und ersetzt. Begründung:
+              <input className={input} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </label>
+          )}
+          <div className="flex gap-2">
+            <button type="button" className={button} onClick={() => setReview(false)} disabled={busy}>Zurück</button>
+            <button type="button" className={primary} disabled={busy || (data.needsReason && reason.trim().length < 3)} onClick={() => void issue()}>
+              {busy ? "Stelle aus …" : "Beide Rechnungen ausstellen"}
+            </button>
+          </div>
+        </div>
+      )}
+      {message && <p className="mt-2 text-xs text-gray-600">{message}</p>}
+    </div>
+  );
+}

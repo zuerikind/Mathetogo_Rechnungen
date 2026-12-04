@@ -125,6 +125,8 @@ function makePrismaClient() {
       session: dec("amountCHF"),
       invoice: dec("totalCHF"),
       invoiceSnapshot: dec("totalCHF"),
+      invoiceSplit: dec("totalCHF"),
+      invoicePayment: dec("amountCHF"),
       platformSubscription: dec("amountCHF"),
       platformCharge: dec("amountCHF"),
       miscEarning: dec("amountCHF"),

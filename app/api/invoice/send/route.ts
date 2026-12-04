@@ -52,6 +52,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Teilrechnungen gehen an einen Elternteil, nicht an die Adresse des Schuelers.
+    if (invoice.splitPart > 0) {
+      return NextResponse.json(
+        { error: "Aufgeteilte Rechnungen bitte herunterladen und selbst an den jeweiligen Empfänger schicken." },
+        { status: 409 }
+      );
+    }
+
     if (invoice.sentAt && !forceResend) {
       return NextResponse.json(
         {

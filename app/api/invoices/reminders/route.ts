@@ -67,6 +67,8 @@ export async function GET(req: NextRequest) {
         month: true,
         reminderStage: true,
         pdfPath: true,
+        recipientJson: true,
+        payments: { where: { reversedOn: null }, select: { amountCHF: true } },
         student: { select: { name: true } },
       },
     });
@@ -77,9 +79,10 @@ export async function GET(req: NextRequest) {
     invoices = rows
       .map((r) => ({
         invoiceId: r.id,
-        studentName: r.student.name,
+        studentName: [r.student.name, (r.recipientJson as { name?: string } | null)?.name].filter(Boolean).join(" — "),
         invoiceNumber: r.invoiceNumber,
-        totalCHF: r.totalCHF,
+        // Gemahnt wird nur, was noch offen ist.
+        totalCHF: Math.round((r.totalCHF - r.payments.reduce((a, p) => a + p.amountCHF, 0)) * 100) / 100,
         year: r.year,
         month: r.month,
         dueDate,

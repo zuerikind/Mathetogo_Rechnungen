@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildInvoicePdf } from "@/lib/invoice-pdf";
 import { getInvoicePayload, getInvoicePdfDownloadBaseName } from "@/lib/invoice";
+import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,6 +14,14 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         { error: "studentId, year und month sind erforderlich." },
         { status: 400 }
+      );
+    }
+
+    // Sonst liesse sich neben den zwei Teilrechnungen eine dritte ueber den vollen Betrag herunterladen.
+    if (await prisma.invoice.count({ where: { studentId, month, year, splitPart: { gt: 0 }, voidedAt: null } })) {
+      return NextResponse.json(
+        { error: "Dieser Monat ist auf zwei Rechnungen aufgeteilt. Bitte die Teilrechnungen herunterladen." },
+        { status: 409 }
       );
     }
 

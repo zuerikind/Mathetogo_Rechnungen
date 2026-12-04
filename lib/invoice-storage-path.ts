@@ -22,6 +22,11 @@ export function invoiceStoragePath(
   return revision <= 1 ? `${base}.pdf` : `${base}-r${revision}.pdf`;
 }
 
+/** Teilrechnungen liegen unter ihrer Rechnungs-ID — kein Monat ueberschreibt je einen anderen. */
+export function splitStoragePath(invoiceId: string): string {
+  return `split/${invoiceId}.pdf`;
+}
+
 /**
  * Speicherort als URL — seit der Bucket privat ist, NICHT mehr abrufbar.
  * Der Wert dient nur noch als Vermerk in Invoice.pdfPath ("PDF existiert, liegt hier").

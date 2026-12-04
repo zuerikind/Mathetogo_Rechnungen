@@ -43,13 +43,14 @@ export async function POST(req: NextRequest) {
   // unerklaerte Luecke in der Nummernfolge zurueck. Seit es den Storno gibt,
   // fuehrt der Weg fuer ausgelieferte Rechnungen ueber ihn.
   const existing = await prisma.invoice.findUnique({
-    where: { studentId_month_year: { studentId, month, year } },
+    where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
     select: {
       id: true,
       invoiceNumber: true,
       sentAt: true,
       paidAt: true,
       firstDownloadedAt: true,
+      issuedAt: true,
     },
   });
   if (existing && isDelivered(existing)) {

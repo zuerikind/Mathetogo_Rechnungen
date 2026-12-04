@@ -94,8 +94,8 @@ export async function removeInvoiceWhenUnbillable(
   if (billable > 0) return false;
 
   const invoice = await prisma.invoice.findUnique({
-    where: { studentId_month_year: { studentId, month, year } },
-    select: { id: true, sentAt: true, paidAt: true, firstDownloadedAt: true },
+    where: { studentId_month_year_splitPart: { studentId, month, year, splitPart: 0 } },
+    select: { id: true, sentAt: true, paidAt: true, firstDownloadedAt: true, issuedAt: true },
   });
   if (!invoice) return false;
   // Bezahlt und heruntergeladen sind unantastbar; gesendet nur mit ausdruecklichem
