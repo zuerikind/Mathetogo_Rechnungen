@@ -531,7 +531,7 @@ export function InvoicePreviewClient({ studentId, year, month }: Props) {
         {/* Right panel: PDF preview */}
         <div className="min-h-0 min-w-0 rounded-2xl border border-blue-100 bg-white p-2 shadow-sm">
           {splitActive ? (
-            <p className="p-6 text-sm text-gray-500">Dieser Monat ist aufgeteilt. Die beiden PDFs liegen links unter «Aufteilung».</p>
+            <p className="p-6 text-sm text-gray-500">Dieser Monat wird 50/50 aufgeteilt. Vorschau und PDFs der beiden Rechnungen stehen links unter «Aufteilung».</p>
           ) : (
             <iframe
               src={previewUrl}

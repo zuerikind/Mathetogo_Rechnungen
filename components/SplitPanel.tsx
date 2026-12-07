@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { downloadInvoicePdf } from "@/lib/download-invoice-pdf";
 import { formatAmount, formatDate } from "@/lib/invoice-format";
 import { recipientAddressLines, splitPdfFileName, toCHF, type SplitLine, type SplitRecipient } from "@/lib/invoice-split";
 
 type Part = {
   id: string; invoiceNumber: string; totalCHF: number; paidCHF: number; position: 1 | 2 | null;
-  recipient: SplitRecipient | null; voidedAt: string | null; settlementTotalCHF: number | null;
+  recipient: SplitRecipient | null; voidedAt: string | null; settlementTotalCHF: number | null; delivered: boolean;
 };
 type Preview = {
   studentName: string; periodLabel: string; totalRappen: number; totals: [number, number]; lines: SplitLine[];
   invoices: Part[]; knownRecipients: SplitRecipient[]; needsReason: boolean; blocked: string | null;
+  splitDefault: { enabled: boolean; source: "saved" | "last-invoice" | "none"; recipients: [SplitRecipient, SplitRecipient] | null };
 };
 
 const empty: SplitRecipient = { name: "", street: "", houseNo: "", zip: "", town: "", country: "CH" };
@@ -33,16 +35,28 @@ export function SplitPanel({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirmOff, setConfirmOff] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (initial = false) => {
     const res = await fetch(`/api/invoice/split?studentId=${encodeURIComponent(studentId)}&year=${year}&month=${month}`);
-    const body = await res.json();
+    const body = (await res.json()) as Preview & { error?: string };
     if (!res.ok) { setMessage(body.error ?? "Vorschau fehlgeschlagen."); return; }
-    setData(body as Preview);
-    onActive((body as Preview).invoices.some((i) => i.position && !i.voidedAt));
-  }, [studentId, year, month, onActive]);
+    setData(body);
+    if (initial) {
+      // Standard des Schülers: Haken gesetzt und Empfänger vorausgefüllt, solange für den Monat nichts ausgestellt ist.
+      // Nichts davon wird gespeichert; gespeichert wird erst mit erfolgreichem Ausstellen.
+      setRecipients(body.splitDefault.recipients ?? [empty, empty]);
+      setOpen(body.splitDefault.enabled && !body.invoices.some((i) => !i.voidedAt && i.delivered));
+    }
+  }, [studentId, year, month]);
 
-  useEffect(() => { setData(null); setOpen(false); setReview(false); setMessage(""); setReason(""); void load(); }, [load]);
+  useEffect(() => {
+    setData(null); setOpen(false); setReview(false); setMessage(""); setReason(""); setConfirmOff(false);
+    void load(true);
+  }, [load]);
+
+  const splitMode = Boolean(data && (open || data.invoices.some((i) => i.position && !i.voidedAt)));
+  useEffect(() => { onActive(splitMode); }, [splitMode, onActive]);
 
   if (!data) return message ? <p className="text-xs text-red-700">{message}</p> : null;
   const parts = data.invoices.filter((i) => i.position && !i.voidedAt).sort((a, b) => a.position! - b.position!);
@@ -56,6 +70,29 @@ export function SplitPanel({
     });
 
   const complete = recipients.every((r) => r.name.trim() && r.street.trim() && r.zip.trim() && r.town.trim());
+
+  const switchToSingle = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/invoice/split", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId, enabled: false }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setMessage(body.error ?? "Umstellen fehlgeschlagen. Die 50/50-Aufteilung bleibt aktiv."); return; }
+      // Erst jetzt, nach erfolgreichem Speichern, gilt die Einzelrechnung.
+      setData({ ...data, splitDefault: body.splitDefault });
+      setOpen(false);
+      setReview(false);
+      setConfirmOff(false);
+      setMessage("Einzelrechnung ist wieder der Standard. Ausgestellte Rechnungen blieben unverändert.");
+    } catch {
+      setMessage("Keine Antwort. Die 50/50-Aufteilung bleibt aktiv.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const startReview = async () => { setMessage(""); await load(); setReview(true); };
 
@@ -116,6 +153,9 @@ export function SplitPanel({
           type="checkbox"
           checked={open}
           onChange={(e) => {
+            setMessage("");
+            // Haken entfernen bei gültigem 50/50-Standard: erst nach Bestätigung, der Haken bleibt bis dahin gesetzt.
+            if (!e.target.checked && data.splitDefault.enabled && parts.length === 0) { setConfirmOff(true); return; }
             setOpen(e.target.checked);
             setReview(false);
             if (e.target.checked && parts.length === 2) setRecipients([parts[0].recipient!, parts[1].recipient!]);
@@ -123,6 +163,31 @@ export function SplitPanel({
         />
         {parts.length > 0 ? "Neu aufteilen (Korrektur)" : "Auf zwei Rechnungen aufteilen (50/50)"}
       </label>
+      {open && parts.length === 0 && data.splitDefault.enabled && (
+        <p className="mt-1 text-xs text-gray-500">50/50 ist für {data.studentName || "diesen Schüler"} als Standard gespeichert.</p>
+      )}
+
+      {confirmOff && createPortal(
+        // Portal: die Glas-Karten (backdrop-filter) würden ein fixed-Element sonst in die Karte einsperren.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="presentation">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="split-off-title" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+            <p id="split-off-title" className="text-sm font-semibold text-gray-900">
+              Möchtest du die 50/50-Aufteilung für {data.studentName || "diesen Schüler"} deaktivieren?
+            </p>
+            <p className="mt-2 text-sm text-gray-600">
+              Künftige Abrechnungen werden wieder als Einzelrechnung erstellt. Bereits ausgestellte Rechnungen bleiben unverändert.
+            </p>
+            {message && <p className="mt-2 text-xs text-red-700">{message}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className={button} disabled={busy} onClick={() => { setConfirmOff(false); setMessage(""); }}>Abbrechen</button>
+              <button type="button" className={primary} disabled={busy} onClick={() => void switchToSingle()}>
+                {busy ? "Speichere …" : "Auf Einzelrechnung umstellen"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {open && data.blocked && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{data.blocked}</p>}
 

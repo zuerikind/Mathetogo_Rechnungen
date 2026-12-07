@@ -46,3 +46,11 @@ den Einstellungen. Kein Treuhänder-Export vorhanden gewesen (neu: 3 CSV im ZIP)
 ## Regeln
 - Nie `.env`/`.env.local` in diesen Worktree kopieren. Migration nicht auf Produktion anwenden, nicht pushen.
 - Keine Tests/Builds 20:50–21:50 und 22:55–23:55 (tutor24-Durchgänge, 4.12.).
+
+## Standard je Schüler (7.12.)
+- Tabelle `StudentSplitDefault` (Migration `20261207100000_student_split_default`, additiv; **vor dem Deployment** auf Prod anwenden, Export vorher).
+- Gespeichert wird **nur** beim erfolgreichen «Beide Rechnungen ausstellen» (in derselben Transaktion; Empfänger beider Elternteile mit). Haken setzen, Vorschau öffnen, Fehlversuche speichern nichts.
+- Zurück zur Einzelrechnung: Haken entfernen → Dialog → «Auf Einzelrechnung umstellen» → `PATCH /api/invoice/split {studentId, enabled:false}`. Berührt keine Rechnung. Die Empfänger bleiben zum Vorausfüllen erhalten.
+- Ohne gespeicherte Zeile: letzte gültige (ausgestellte, nicht stornierte) Abrechnung; war sie aufgeteilt → 50/50 mit deren Empfängern, sonst Einzelrechnung. Eine gespeicherte Zeile (auch «aus») hat immer Vorrang.
+- Zurücksetzen auf «nie festgelegt»: `DELETE FROM "StudentSplitDefault" WHERE "studentId" = …`.
+- Monats-ZIP: zwei Dateien je aufgeteiltem Schüler (`<Monat>-Luca_elternteil1.pdf`, `<Monat>-luca_elternteil2.pdf`); bei gleichem Dateinamen verschiedener Schüler (Lea/Léa) kommt die Schüler-ID davor.

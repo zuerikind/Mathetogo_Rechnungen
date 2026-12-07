@@ -37,9 +37,23 @@ model Student {
   invoices       Invoice[]
   subscriptions  PlatformSubscription[]
   rateHistory    StudentRateHistory[]
+  splitDefault   StudentSplitDefault?
   createdAt      DateTime  @default(now())
 
   @@index([active, name])
+}
+
+/// Dauerhafte 50/50-Einstellung je Schüler. Entsteht erst mit der ersten erfolgreich
+/// ausgestellten Aufteilung; "enabled = false" ist ein ausdrücklicher Widerruf und
+/// schlägt die Ableitung aus der letzten Abrechnung. Keine Zeile = nie festgelegt.
+model StudentSplitDefault {
+  studentId      String   @id
+  student        Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  enabled        Boolean
+  /// [Elternteil 1, Elternteil 2] (lib/invoice-split SplitRecipient); bleibt nach Widerruf zum Vorausfüllen.
+  recipientsJson Json?
+  updatedBy      String
+  updatedAt      DateTime @updatedAt
 }
 
 /// Tarif-Verlauf: welcher CHF/Min-Satz galt ab welchem Datum.

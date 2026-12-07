@@ -173,8 +173,11 @@ export async function POST(req: NextRequest) {
       });
       if (parts.length > 0) {
         for (const part of parts) {
-          const name = splitPdfFileName(studentName, splitPosition(part.splitPart));
-          zip.file(`${prefix}-${name}`, await ensureSplitPdf(part.id));
+          let fileName = `${prefix}-${splitPdfFileName(studentName, splitPosition(part.splitPart))}`;
+          // «Lea» und «Léa» ergeben denselben Dateinamen; ohne Zusatz überschriebe die zweite Datei die erste.
+          if (usedZipNames.has(fileName)) fileName = fileName.replace(/(_elternteil\d\.pdf)$/, `-${studentId.slice(0, 8)}$1`);
+          usedZipNames.add(fileName);
+          zip.file(fileName, await ensureSplitPdf(part.id));
           added += 1;
           zuFrieren.push(part.id);
         }

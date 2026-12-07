@@ -8,7 +8,8 @@ import {
   lockInvoiceMonth,
   type InvoicePayload,
 } from "@/lib/invoice";
-import { isDelivered } from "@/lib/invoice-delivery";
+import { DELIVERED_INVOICE_WHERE, isDelivered } from "@/lib/invoice-delivery";
+import { resolveSplitDefault, type RecipientPair } from "@/lib/invoice-split-default";
 import { buildSplitInvoicePdf } from "@/lib/invoice-pdf";
 import { preflightBlockMessage } from "@/lib/invoice-preflight";
 import { RevisionError, voidInTx } from "@/lib/invoice-revision";
@@ -127,6 +128,49 @@ const view = (r: MonthRow) => ({
   settlementTotalCHF: r.split?.totalCHF ?? null,
 });
 
+/** Dauerhafte Einstellung des Schülers; liest nur. */
+export async function getSplitDefault(db: Pick<typeof prisma, "invoice" | "studentSplitDefault">, studentId: string) {
+  const saved = await db.studentSplitDefault.findUnique({ where: { studentId } });
+  // Nur ohne gespeicherte Einstellung nötig: die letzte gültige (nicht stornierte, ausgestellte) Abrechnung.
+  let last: RecipientPair | null = null;
+  if (!saved) {
+    const latest = await db.invoice.findFirst({
+      where: { studentId, voidedAt: null, ...DELIVERED_INVOICE_WHERE },
+      orderBy: [{ year: "desc" }, { month: "desc" }, { createdAt: "desc" }],
+      select: { splitId: true, splitPart: true },
+    });
+    if (latest && latest.splitPart > 0 && latest.splitId) {
+      const parts = await db.invoice.findMany({
+        where: { splitId: latest.splitId, voidedAt: null, splitPart: { gt: 0 } },
+        select: { splitPart: true, recipientJson: true },
+      });
+      const byPos = (pos: 1 | 2) => parts.find((p) => splitPosition(p.splitPart) === pos)?.recipientJson;
+      try {
+        last = parseRecipients([byPos(1), byPos(2)]);
+      } catch {
+        last = null;
+      }
+    }
+  }
+  return resolveSplitDefault(saved, last);
+}
+
+/** Ausdrücklicher Widerruf (erst nach Bestätigung im Dialog). Berührt keine Rechnung. */
+export async function disableSplitDefault(studentId: string, actor: string) {
+  const student = await prisma.student.findUnique({ where: { id: studentId }, select: { id: true } });
+  if (!student) throw new RevisionError("Schüler nicht gefunden.", 404);
+  const current = await getSplitDefault(prisma, studentId);
+  await prisma.studentSplitDefault.upsert({
+    where: { studentId },
+    create: {
+      studentId, enabled: false, updatedBy: actor,
+      recipientsJson: (current.recipients ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+    },
+    update: { enabled: false, updatedBy: actor },
+  });
+  return getSplitDefault(prisma, studentId);
+}
+
 /** Alles, was der Dialog vor dem Ausstellen zeigt. Schreibt keine Rechnung. */
 export async function previewSplit(studentId: string, year: number, month: number) {
   const rows = await monthRows(prisma, studentId, year, month);
@@ -162,8 +206,20 @@ export async function previewSplit(studentId: string, year: number, month: numbe
     knownRecipients: Array.from(known.values()),
     needsReason: active.some(isDelivered),
     blocked: paymentBlock(active) ?? unbillable,
+    splitDefault: await getSplitDefault(prisma, studentId),
   };
 }
+
+const saveSplitDefault = (
+  tx: Pick<typeof prisma, "studentSplitDefault">, studentId: string, recipients: RecipientPair, actor: string
+) => {
+  const recipientsJson = recipients as unknown as Prisma.InputJsonValue;
+  return tx.studentSplitDefault.upsert({
+    where: { studentId },
+    create: { studentId, enabled: true, recipientsJson, updatedBy: actor },
+    update: { enabled: true, recipientsJson, updatedBy: actor },
+  });
+};
 
 /**
  * Stellt beide Teilrechnungen gemeinsam aus — eine Transaktion unter der
@@ -223,7 +279,10 @@ export async function issueSplit(
         first.split.totalCHF === toCHF(doc.totalRappen) &&
         (first.split.documentJson as unknown as SplitDocument).original.sessionIds.join() ===
           doc.original.sessionIds.join();
-      if (same) return { created: false, splitId: first.splitId!, invoiceIds: active.map((r) => r.id) };
+      if (same) {
+        await saveSplitDefault(tx, studentId, recipients, actor);
+        return { created: false, splitId: first.splitId!, invoiceIds: active.map((r) => r.id) };
+      }
 
       const blocked = paymentBlock(active);
       if (blocked) throw new RevisionError(blocked, 409);
@@ -304,6 +363,8 @@ export async function issueSplit(
         });
         invoiceIds.push(id);
       }
+      // Erst hier, in derselben Transaktion: nur eine erfolgreich ausgestellte Aufteilung legt den Standard fest.
+      await saveSplitDefault(tx, studentId, recipients, actor);
       return { created: true, splitId: split.id, invoiceIds };
     },
     { timeout: 20_000, maxWait: 10_000 }

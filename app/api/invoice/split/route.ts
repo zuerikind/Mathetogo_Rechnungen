@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { issueSplit, previewSplit } from "@/lib/invoice-split-service";
+import { disableSplitDefault, issueSplit, previewSplit } from "@/lib/invoice-split-service";
 import { routeError } from "@/lib/route-error";
 
 export const dynamic = "force-dynamic";
@@ -43,5 +43,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(await issueSplit(input, session.user?.email ?? "unbekannt"));
   } catch (error) {
     return routeError(error, "Ausstellen fehlgeschlagen.");
+  }
+}
+
+/** Standard auf Einzelrechnung zurückstellen. Nur das Abschalten; Einschalten geschieht allein durch erfolgreiches Ausstellen. */
+export async function PATCH(req: NextRequest) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const body = await req.json().catch(() => ({}));
+  if (typeof body.studentId !== "string" || !body.studentId || body.enabled !== false) {
+    return NextResponse.json({ error: "studentId und enabled:false sind erforderlich." }, { status: 400 });
+  }
+  try {
+    return NextResponse.json({ splitDefault: await disableSplitDefault(body.studentId, session.user?.email ?? "unbekannt") });
+  } catch (error) {
+    return routeError(error, "Umstellen fehlgeschlagen.");
   }
 }
