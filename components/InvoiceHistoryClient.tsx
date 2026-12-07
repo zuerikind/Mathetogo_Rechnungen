@@ -473,6 +473,8 @@ export function InvoiceHistoryClient() {
       // Der Export legt fehlende Rechnungen an (Nummer + PDF) — ohne Neuladen
       // blieben die Zeilen virtuell/"Ausstehend" und "Rechnung gesendet" gesperrt.
       await loadInvoices();
+      const hinweise = response.headers.get("X-Export-Hinweise");
+      if (hinweise) alert(`Der Download ist fertig. Bitte beachten:\n\n${(JSON.parse(decodeURIComponent(hinweise)) as string[]).join("\n\n")}`);
     } catch {
       alert("ZIP-Download fehlgeschlagen. Bitte erneut versuchen.");
     } finally {

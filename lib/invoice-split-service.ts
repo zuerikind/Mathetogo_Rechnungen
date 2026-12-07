@@ -155,6 +155,36 @@ export async function getSplitDefault(db: Pick<typeof prisma, "invoice" | "stude
   return resolveSplitDefault(saved, last);
 }
 
+/** «50/50 speichern»: Standard und beide Adressen festlegen. Stellt nichts aus. */
+export async function enableSplitDefault(studentId: string, rawRecipients: unknown, actor: string) {
+  let recipients: RecipientPair;
+  try {
+    recipients = parseRecipients(rawRecipients);
+  } catch (error) {
+    throw new RevisionError((error as Error).message, 400);
+  }
+  const student = await prisma.student.findUnique({ where: { id: studentId }, select: { id: true } });
+  if (!student) throw new RevisionError("Schüler nicht gefunden.", 404);
+  await saveSplitDefault(prisma, studentId, recipients, actor);
+  return getSplitDefault(prisma, studentId);
+}
+
+/**
+ * Monatsdownload: stellt für einen Schüler mit aktivem 50/50-Standard beide Teilrechnungen aus
+ * (dieselbe Logik und Sperre wie «Beide Rechnungen ausstellen»; Wiederholungen liefern dieselben
+ * zwei Rechnungen). null = Standard nicht aktiv oder nichts abrechenbar. Versendet nichts.
+ */
+export async function issueDefaultSplit(studentId: string, year: number, month: number, actor: string) {
+  const def = await getSplitDefault(prisma, studentId);
+  if (!def.enabled || !def.recipients) return null;
+  const payload = await getInvoicePayload(studentId, year, month);
+  if (payload.totalCHF <= 0) return null;
+  return issueSplit(
+    { studentId, year, month, recipients: def.recipients, expectedTotalRappen: toRappen(payload.totalCHF) },
+    actor
+  );
+}
+
 /** Ausdrücklicher Widerruf (erst nach Bestätigung im Dialog). Berührt keine Rechnung. */
 export async function disableSplitDefault(studentId: string, actor: string) {
   const student = await prisma.student.findUnique({ where: { id: studentId }, select: { id: true } });

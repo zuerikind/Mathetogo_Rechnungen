@@ -49,8 +49,9 @@ den Einstellungen. Kein Treuhänder-Export vorhanden gewesen (neu: 3 CSV im ZIP)
 
 ## Standard je Schüler (7.12.)
 - Tabelle `StudentSplitDefault` (Migration `20261207100000_student_split_default`, additiv; **vor dem Deployment** auf Prod anwenden, Export vorher).
-- Gespeichert wird **nur** beim erfolgreichen «Beide Rechnungen ausstellen» (in derselben Transaktion; Empfänger beider Elternteile mit). Haken setzen, Vorschau öffnen, Fehlversuche speichern nichts.
+- Gespeichert wird beim Klick auf «50/50 speichern» (`PATCH /api/invoice/split {enabled:true, recipients}`, stellt nichts aus) und beim erfolgreichen «Beide Rechnungen ausstellen» (selbe Transaktion). Haken setzen, Eingaben und Vorschau speichern nichts.
 - Zurück zur Einzelrechnung: Haken entfernen → Dialog → «Auf Einzelrechnung umstellen» → `PATCH /api/invoice/split {studentId, enabled:false}`. Berührt keine Rechnung. Die Empfänger bleiben zum Vorausfüllen erhalten.
 - Ohne gespeicherte Zeile: letzte gültige (ausgestellte, nicht stornierte) Abrechnung; war sie aufgeteilt → 50/50 mit deren Empfängern, sonst Einzelrechnung. Eine gespeicherte Zeile (auch «aus») hat immer Vorrang.
 - Zurücksetzen auf «nie festgelegt»: `DELETE FROM "StudentSplitDefault" WHERE "studentId" = …`.
 - Monats-ZIP: zwei Dateien je aufgeteiltem Schüler (`<Monat>-Luca_elternteil1.pdf`, `<Monat>-luca_elternteil2.pdf`); bei gleichem Dateinamen verschiedener Schüler (Lea/Léa) kommt die Schüler-ID davor.
+- Monatsdownload («Monat als ZIP»): bei aktivem Standard und noch keiner Rechnung im Monat werden beide Teilrechnungen mit `issueSplit` ausgestellt (monatsgesperrt, idempotent) und ins ZIP gelegt. Liegt schon eine Einzelrechnung oder nur eine Teilrechnung vor, wird nichts ersetzt; der Beleg kommt ins ZIP, ein Hinweis steht im Kopf `X-Export-Hinweise` und erscheint als Meldung. Es wird nichts versendet.

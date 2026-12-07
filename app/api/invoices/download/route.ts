@@ -15,7 +15,7 @@ import { DELIVERED_INVOICE_WHERE, isDelivered } from "@/lib/invoice-delivery";
 import { recordInvoiceDownload } from "@/lib/invoice-download";
 import { preflightBlockMessage } from "@/lib/invoice-preflight";
 import { splitPdfFileName, splitPosition } from "@/lib/invoice-split";
-import { ensureSplitPdf } from "@/lib/invoice-split-service";
+import { ensureSplitPdf, getSplitDefault, issueDefaultSplit } from "@/lib/invoice-split-service";
 import { pruneStaleInvoiceIfUnbillable } from "@/lib/invoice-stale";
 import { getSubscriptionInvoiceLines } from "@/lib/subscription-billing";
 import {
@@ -163,14 +163,47 @@ export async function POST(req: NextRequest) {
     const actor = userSession.user?.email ?? "unbekannt";
     const exportedAt = new Date();
 
+    /** Konkrete Hinweise (Kopfzeile X-Export-Hinweise); der Export laeuft trotzdem weiter. */
+    const hinweise: string[] = [];
+
     for (const [studentId, studentName] of Array.from(students.entries()).sort((a, b) =>
       a[1].localeCompare(b[1], "de-CH")
     )) {
-      const parts = await prisma.invoice.findMany({
-        where: { studentId, month, year, splitPart: { gt: 0 }, voidedAt: null },
-        orderBy: { splitPart: "asc" },
-        select: { id: true, splitPart: true },
-      });
+      const loadActive = () =>
+        prisma.invoice.findMany({
+          where: { studentId, month, year, voidedAt: null },
+          orderBy: { splitPart: "asc" },
+          select: { id: true, splitPart: true, invoiceNumber: true, sentAt: true, paidAt: true, firstDownloadedAt: true, issuedAt: true },
+        });
+      let active = await loadActive();
+      let parts = active.filter((r) => r.splitPart > 0);
+      const deliveredSingle = active.find((r) => r.splitPart === 0 && isDelivered(r));
+
+      // 50/50 aktiv: fehlende Teilrechnungen gemeinsam ausstellen. Bestehende Belege werden nie ersetzt.
+      if ((await getSplitDefault(prisma, studentId)).enabled) {
+        if (parts.length === 0 && !deliveredSingle) {
+          try {
+            await issueDefaultSplit(studentId, year, month, actor);
+            active = await loadActive();
+            parts = active.filter((r) => r.splitPart > 0);
+          } catch (error) {
+            hinweise.push(
+              `${studentName}: 50/50 konnte nicht ausgestellt werden (${error instanceof Error ? error.message : "Fehler"}). Für diesen Schüler wurde nichts erstellt.`
+            );
+            continue;
+          }
+        } else if (deliveredSingle) {
+          hinweise.push(
+            `${studentName}: 50/50 ist aktiv, für ${getPeriodLabel(month, year)} liegt aber schon die Einzelrechnung ${deliveredSingle.invoiceNumber} vor. ` +
+              `Sie liegt unverändert im ZIP, nichts wurde ersetzt oder storniert. Zum Aufteilen im Rechnungsdialog «Neu aufteilen» mit Begründung verwenden.`
+          );
+        } else if (parts.length === 1) {
+          hinweise.push(
+            `${studentName}: für ${getPeriodLabel(month, year)} liegt nur eine Teilrechnung (${parts[0].invoiceNumber}) vor. ` +
+              `Sie liegt im ZIP, die zweite wurde nicht erstellt. Bitte im Rechnungsdialog prüfen.`
+          );
+        }
+      }
       if (parts.length > 0) {
         for (const part of parts) {
           let fileName = `${prefix}-${splitPdfFileName(studentName, splitPosition(part.splitPart))}`;
@@ -284,7 +317,7 @@ export async function POST(req: NextRequest) {
 
     if (added === 0) {
       return NextResponse.json(
-        { error: "Keine Rechnungen für den Export verfügbar." },
+        { error: ["Keine Rechnungen für den Export verfügbar.", ...hinweise].join("\n") },
         { status: 404 }
       );
     }
@@ -332,6 +365,7 @@ export async function POST(req: NextRequest) {
       headers: {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="rechnungen-${prefix}.zip"`,
+        ...(hinweise.length > 0 ? { "X-Export-Hinweise": encodeURIComponent(JSON.stringify(hinweise)) } : {}),
       },
     });
   } catch (error) {

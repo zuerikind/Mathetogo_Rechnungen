@@ -71,6 +71,26 @@ export function SplitPanel({
 
   const complete = recipients.every((r) => r.name.trim() && r.street.trim() && r.zip.trim() && r.town.trim());
 
+  const saveDefault = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/invoice/split", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId, enabled: true, recipients }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setMessage(body.error ?? "Speichern fehlgeschlagen."); return; }
+      setData({ ...data, splitDefault: body.splitDefault });
+      setMessage("50/50 und beide Adressen gespeichert. Es wurde noch keine Rechnung ausgestellt; der Monatsdownload stellt sie bei Bedarf aus.");
+    } catch {
+      setMessage("Keine Antwort. Es wurde nichts gespeichert.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const switchToSingle = async () => {
     setBusy(true);
     try {
@@ -191,7 +211,7 @@ export function SplitPanel({
 
       {open && data.blocked && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{data.blocked}</p>}
 
-      {open && !data.blocked && !review && (
+      {open && !review && (
         <div className="mt-3 space-y-3">
           {([0, 1] as const).map((i) => (
             <fieldset key={i} className="space-y-1">
@@ -214,7 +234,10 @@ export function SplitPanel({
               </div>
             </fieldset>
           ))}
-          <button type="button" className={primary} disabled={!complete} onClick={() => void startReview()}>Vorschau</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} disabled={!complete || busy} onClick={() => void saveDefault()}>50/50 speichern</button>
+            <button type="button" className={primary} disabled={!complete || busy || Boolean(data.blocked)} onClick={() => void startReview()}>Vorschau</button>
+          </div>
         </div>
       )}
 

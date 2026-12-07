@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { disableSplitDefault, issueSplit, previewSplit } from "@/lib/invoice-split-service";
+import { disableSplitDefault, enableSplitDefault, issueSplit, previewSplit } from "@/lib/invoice-split-service";
 import { routeError } from "@/lib/route-error";
 
 export const dynamic = "force-dynamic";
@@ -46,16 +46,24 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Standard auf Einzelrechnung zurückstellen. Nur das Abschalten; Einschalten geschieht allein durch erfolgreiches Ausstellen. */
+/**
+ * Standard festlegen oder zurückstellen — stellt nie eine Rechnung aus.
+ * enabled:true + recipients = «50/50 speichern»; enabled:false = Auf Einzelrechnung umstellen.
+ */
 export async function PATCH(req: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const body = await req.json().catch(() => ({}));
-  if (typeof body.studentId !== "string" || !body.studentId || body.enabled !== false) {
-    return NextResponse.json({ error: "studentId und enabled:false sind erforderlich." }, { status: 400 });
+  if (typeof body.studentId !== "string" || !body.studentId || typeof body.enabled !== "boolean") {
+    return NextResponse.json({ error: "studentId und enabled sind erforderlich." }, { status: 400 });
   }
+  const actor = session.user?.email ?? "unbekannt";
   try {
-    return NextResponse.json({ splitDefault: await disableSplitDefault(body.studentId, session.user?.email ?? "unbekannt") });
+    return NextResponse.json({
+      splitDefault: body.enabled
+        ? await enableSplitDefault(body.studentId, body.recipients, actor)
+        : await disableSplitDefault(body.studentId, actor),
+    });
   } catch (error) {
     return routeError(error, "Umstellen fehlgeschlagen.");
   }
